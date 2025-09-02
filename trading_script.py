@@ -17,9 +17,9 @@ Notes:
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime
 from pathlib import Path
-from typing import Any, cast,Dict, List, Optional
+from typing import Any, cast, Dict, List, Optional
 import os
 import warnings
 
@@ -28,6 +28,7 @@ import pandas as pd
 import yfinance as yf
 import json
 import logging
+from reports.reporter import Reporter
 
 # Optional pandas-datareader import for Stooq access
 try:
@@ -38,6 +39,7 @@ except Exception:
 
 # -------- AS-OF override --------
 ASOF_DATE: pd.Timestamp | None = None
+
 
 def set_asof(date: str | datetime | pd.Timestamp | None) -> None:
     """Set a global 'as of' date so the script treats that day as 'today'. Use 'YYYY-MM-DD' format."""
@@ -51,18 +53,22 @@ def set_asof(date: str | datetime | pd.Timestamp | None) -> None:
 
     print(f"Setting date as {pure_date}.")
 
+
 # Allow env var override:  ASOF_DATE=YYYY-MM-DD python trading_script.py
 _env_asof = os.environ.get("ASOF_DATE")
 if _env_asof:
     set_asof(_env_asof)
 
+
 def _effective_now() -> datetime:
     return (ASOF_DATE.to_pydatetime() if ASOF_DATE is not None else datetime.now())
+
 
 # ------------------------------
 # Globals / file locations
 # ------------------------------
-SCRIPT_DIR = Path(__file__).resolve().parent
+SCRIPT_DIR = Path(os.environ.get("DIR")).resolve() or Path(
+    __file__).resolve().parent
 DATA_DIR = SCRIPT_DIR  # Save files alongside this script by default
 PORTFOLIO_CSV = DATA_DIR / "chatgpt_portfolio_update.csv"
 TRADE_LOG_CSV = DATA_DIR / "chatgpt_trade_log.csv"
@@ -73,8 +79,8 @@ DEFAULT_BENCHMARKS = ["IWO", "XBI", "SPY", "IWM"]
 # ------------------------------
 
 
-
 logger = logging.getLogger(__name__)
+
 
 def _read_json_file(path: Path) -> Optional[Dict]:
     """Read and parse JSON from `path`. Return dict on success, None if not found or invalid.
@@ -89,11 +95,14 @@ def _read_json_file(path: Path) -> Optional[Dict]:
     except FileNotFoundError:
         return None
     except json.JSONDecodeError as exc:
-        logger.warning("tickers.json present but malformed: %s -> %s. Falling back to defaults.", path, exc)
+        logger.warning(
+            "tickers.json present but malformed: %s -> %s. Falling back to defaults.", path, exc)
         return None
     except Exception as exc:
-        logger.warning("Unable to read tickers.json (%s): %s. Falling back to defaults.", path, exc)
+        logger.warning(
+            "Unable to read tickers.json (%s): %s. Falling back to defaults.", path, exc)
         return None
+
 
 def load_benchmarks(script_dir: Path | None = None) -> List[str]:
     """Return a list of benchmark tickers.
@@ -128,7 +137,8 @@ def load_benchmarks(script_dir: Path | None = None) -> List[str]:
 
     benchmarks = cfg.get("benchmarks")
     if not isinstance(benchmarks, list):
-        logger.warning("tickers.json at %s missing 'benchmarks' array. Falling back to defaults.", cfg_path)
+        logger.warning(
+            "tickers.json at %s missing 'benchmarks' array. Falling back to defaults.", cfg_path)
         return DEFAULT_BENCHMARKS.copy()
 
     seen = set()
@@ -159,9 +169,11 @@ def last_trading_date(today: datetime | None = None) -> pd.Timestamp:
         return (dt - pd.Timedelta(days=2)).normalize()
     return dt.normalize()
 
+
 def check_weekend() -> str:
     """Backwards-compatible wrapper returning ISO date string for last trading day."""
     return last_trading_date().date().isoformat()
+
 
 def trading_day_window(target: datetime | None = None) -> tuple[pd.Timestamp, pd.Timestamp]:
     """[start, end) window for the last trading day (Fri on weekends)."""
@@ -177,7 +189,7 @@ def trading_day_window(target: datetime | None = None) -> tuple[pd.Timestamp, pd
 STOOQ_MAP = {
     "^GSPC": "^SPX",  # S&P 500
     "^DJI": "^DJI",   # Dow Jones
-    "^IXIC": "^IXIC", # Nasdaq Composite
+    "^IXIC": "^IXIC",  # Nasdaq Composite
     # "^RUT": not on Stooq; keep Yahoo
 }
 
@@ -194,6 +206,7 @@ class FetchResult:
     df: pd.DataFrame
     source: str  # "yahoo" | "stooq-pdr" | "stooq-csv" | "yahoo:<proxy>-proxy" | "empty"
 
+
 def _to_datetime_index(df: pd.DataFrame) -> pd.DataFrame:
     if not isinstance(df.index, pd.DatetimeIndex):
         try:
@@ -201,6 +214,7 @@ def _to_datetime_index(df: pd.DataFrame) -> pd.DataFrame:
         except Exception:
             pass
     return df
+
 
 def _normalize_ohlcv(df: pd.DataFrame) -> pd.DataFrame:
     # Ensure all expected columns exist
@@ -212,13 +226,17 @@ def _normalize_ohlcv(df: pd.DataFrame) -> pd.DataFrame:
     cols = ["Open", "High", "Low", "Close", "Adj Close", "Volume"]
     return df[cols]
 
+
 def _yahoo_download(ticker: str, **kwargs: Any) -> pd.DataFrame:
     """Call yfinance.download with a real UA and silence all chatter."""
-    import io, logging, requests
+    import io
+    import logging
+    import requests
     from contextlib import redirect_stderr, redirect_stdout
 
     sess = requests.Session()
-    sess.headers.update({"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"})
+    sess.headers.update(
+        {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"})
     kwargs.setdefault("progress", False)
     kwargs.setdefault("threads", False)
     kwargs.setdefault("session", sess)
@@ -234,9 +252,11 @@ def _yahoo_download(ticker: str, **kwargs: Any) -> pd.DataFrame:
             return pd.DataFrame()
     return df if isinstance(df, pd.DataFrame) else pd.DataFrame()
 
+
 def _stooq_csv_download(ticker: str, start: pd.Timestamp, end: pd.Timestamp) -> pd.DataFrame:
     """Fetch OHLCV from Stooq CSV endpoint (daily). Good for US tickers and many ETFs."""
-    import requests, io
+    import requests
+    import io
     if ticker in STOOQ_BLOCKLIST:
         return pd.DataFrame()
     t = STOOQ_MAP.get(ticker, ticker)
@@ -263,7 +283,8 @@ def _stooq_csv_download(ticker: str, start: pd.Timestamp, end: pd.Timestamp) -> 
         df.sort_index(inplace=True)
 
         # Filter to [start, end) (Stooq end is exclusive)
-        df = df.loc[(df.index >= start.normalize()) & (df.index < end.normalize())]
+        df = df.loc[(df.index >= start.normalize())
+                    & (df.index < end.normalize())]
 
         # Normalize to Yahoo-like schema
         if "Adj Close" not in df.columns:
@@ -271,6 +292,7 @@ def _stooq_csv_download(ticker: str, start: pd.Timestamp, end: pd.Timestamp) -> 
         return df[["Open", "High", "Low", "Close", "Adj Close", "Volume"]]
     except Exception:
         return pd.DataFrame()
+
 
 def _stooq_download(
     ticker: str,
@@ -290,11 +312,13 @@ def _stooq_download(
         if not _HAS_PDR:
             return pd.DataFrame()
         import pandas_datareader.data as pdr_local
-        df = cast(pd.DataFrame, pdr_local.DataReader(t, "stooq", start=start, end=end))
+        df = cast(pd.DataFrame, pdr_local.DataReader(
+            t, "stooq", start=start, end=end))
         df.sort_index(inplace=True)
         return df
     except Exception:
         return pd.DataFrame()
+
 
 def _weekend_safe_range(period: str | None, start: Any, end: Any) -> tuple[pd.Timestamp, pd.Timestamp]:
     """
@@ -304,8 +328,10 @@ def _weekend_safe_range(period: str | None, start: Any, end: Any) -> tuple[pd.Ti
     - If period like '2d'/'5d': build a window ending at the last trading day.
     """
     if start or end:
-        end_ts = pd.Timestamp(end) if end else last_trading_date() + pd.Timedelta(days=1)
-        start_ts = pd.Timestamp(start) if start else (end_ts - pd.Timedelta(days=5))
+        end_ts = pd.Timestamp(
+            end) if end else last_trading_date() + pd.Timedelta(days=1)
+        start_ts = pd.Timestamp(start) if start else (
+            end_ts - pd.Timedelta(days=5))
         return start_ts.normalize(), pd.Timestamp(end_ts).normalize()
 
     # No explicit dates; derive from period
@@ -319,6 +345,7 @@ def _weekend_safe_range(period: str | None, start: Any, end: Any) -> tuple[pd.Ti
     start_ts = (end_trading - pd.Timedelta(days=days)).normalize()
     end_ts = (end_trading + pd.Timedelta(days=1)).normalize()
     return start_ts, end_ts
+
 
 def download_price_data(ticker: str, **kwargs: Any) -> FetchResult:
     """
@@ -364,9 +391,9 @@ def download_price_data(ticker: str, **kwargs: Any) -> FetchResult:
             return FetchResult(_normalize_ohlcv(_to_datetime_index(df_proxy)), f"yahoo:{proxy}-proxy")
 
     # ---------- Nothing worked ----------
-    empty = pd.DataFrame(columns=["Open", "High", "Low", "Close", "Adj Close", "Volume"])
+    empty = pd.DataFrame(
+        columns=["Open", "High", "Low", "Close", "Adj Close", "Volume"])
     return FetchResult(empty, "empty")
-
 
 
 # ------------------------------
@@ -392,6 +419,7 @@ def _ensure_df(portfolio: pd.DataFrame | dict[str, list[object]] | list[dict[str
         return pd.DataFrame(portfolio)
     raise TypeError("portfolio must be a DataFrame, dict, or list[dict]")
 
+
 def process_portfolio(
     portfolio: pd.DataFrame | dict[str, list[object]] | list[dict[str, object]],
     cash: float,
@@ -415,7 +443,8 @@ Would you like to log a manual trade? Enter 'b' for buy, 's' for sell, or press 
 
             if action == "b":
                 ticker = input("Enter ticker symbol: ").strip().upper()
-                order_type = input("Order type? 'm' = market-on-open, 'l' = limit: ").strip().lower()
+                order_type = input(
+                    "Order type? 'm' = market-on-open, 'l' = limit: ").strip().lower()
 
                 try:
                     shares = float(input("Enter number of shares: "))
@@ -427,7 +456,8 @@ Would you like to log a manual trade? Enter 'b' for buy, 's' for sell, or press 
 
                 if order_type == "m":
                     try:
-                        stop_loss = float(input("Enter stop loss (or 0 to skip): "))
+                        stop_loss = float(
+                            input("Enter stop loss (or 0 to skip): "))
                         if stop_loss < 0:
                             raise ValueError
                     except ValueError:
@@ -435,17 +465,21 @@ Would you like to log a manual trade? Enter 'b' for buy, 's' for sell, or press 
                         continue
 
                     s, e = trading_day_window()
-                    fetch = download_price_data(ticker, start=s, end=e, auto_adjust=False, progress=False)
+                    fetch = download_price_data(
+                        ticker, start=s, end=e, auto_adjust=False, progress=False)
                     data = fetch.df
                     if data.empty:
-                        print(f"MOO buy for {ticker} failed: no market data available (source={fetch.source}).")
+                        print(
+                            f"MOO buy for {ticker} failed: no market data available (source={fetch.source}).")
                         continue
 
-                    o = float(data["Open"].iloc[-1]) if "Open" in data else float(data["Close"].iloc[-1])
+                    o = float(
+                        data["Open"].iloc[-1]) if "Open" in data else float(data["Close"].iloc[-1])
                     exec_price = round(o, 2)
                     notional = exec_price * shares
                     if notional > cash:
-                        print(f"MOO buy for {ticker} failed: cost {notional:.2f} exceeds cash {cash:.2f}.")
+                        print(
+                            f"MOO buy for {ticker} failed: cost {notional:.2f} exceeds cash {cash:.2f}.")
                         continue
 
                     log = {
@@ -463,13 +497,20 @@ Would you like to log a manual trade? Enter 'b' for buy, 's' for sell, or press 
                         if df_log.empty:
                             df_log = pd.DataFrame([log])
                         else:
-                            df_log = pd.concat([df_log, pd.DataFrame([log])], ignore_index=True)
+                            df_log = pd.concat(
+                                [df_log, pd.DataFrame([log])], ignore_index=True)
                     else:
                         df_log = pd.DataFrame([log])
                     df_log.to_csv(TRADE_LOG_CSV, index=False)
 
-                    rows = portfolio_df.loc[portfolio_df["ticker"].astype(str).str.upper() == ticker.upper()]
-                    if rows.empty:
+                    if "ticker" in portfolio_df.columns and not portfolio_df.empty:
+                        tickers_df = portfolio_df["ticker"]
+                        rows = portfolio_df.loc[tickers_df.astype(
+                            str).str.upper() == ticker.upper()]
+                        is_rows_empty = rows.empty
+                    else:
+                        is_rows_empty = True
+                    if is_rows_empty:
                         new_trade = {
                             "ticker": ticker,
                             "shares": float(shares),
@@ -480,7 +521,8 @@ Would you like to log a manual trade? Enter 'b' for buy, 's' for sell, or press 
                         if portfolio_df.empty:
                             portfolio_df = pd.DataFrame([new_trade])
                         else:
-                            portfolio_df = pd.concat([portfolio_df, pd.DataFrame([new_trade])], ignore_index=True)
+                            portfolio_df = pd.concat(
+                                [portfolio_df, pd.DataFrame([new_trade])], ignore_index=True)
                     else:
                         idx = rows.index[0]
                         cur_shares = float(portfolio_df.at[idx, "shares"])
@@ -494,13 +536,15 @@ Would you like to log a manual trade? Enter 'b' for buy, 's' for sell, or press 
                         portfolio_df.at[idx, "stop_loss"] = float(stop_loss)
 
                     cash -= notional
-                    print(f"Manual BUY MOO for {ticker} filled at ${exec_price:.2f} ({fetch.source}).")
+                    print(
+                        f"Manual BUY MOO for {ticker} filled at ${exec_price:.2f} ({fetch.source}).")
                     continue
 
                 elif order_type == "l":
                     try:
                         buy_price = float(input("Enter buy LIMIT price: "))
-                        stop_loss = float(input("Enter stop loss (or 0 to skip): "))
+                        stop_loss = float(
+                            input("Enter stop loss (or 0 to skip): "))
                         if buy_price <= 0 or stop_loss < 0:
                             raise ValueError
                     except ValueError:
@@ -518,7 +562,8 @@ Would you like to log a manual trade? Enter 'b' for buy, 's' for sell, or press 
             if action == "s":
                 try:
                     ticker = input("Enter ticker symbol: ").strip().upper()
-                    shares = float(input("Enter number of shares to sell (LIMIT): "))
+                    shares = float(
+                        input("Enter number of shares to sell (LIMIT): "))
                     sell_price = float(input("Enter sell LIMIT price: "))
                     if shares <= 0 or sell_price <= 0:
                         raise ValueError
@@ -538,11 +583,15 @@ Would you like to log a manual trade? Enter 'b' for buy, 's' for sell, or press 
     for _, stock in portfolio_df.iterrows():
         ticker = str(stock["ticker"]).upper()
         shares = int(stock["shares"]) if not pd.isna(stock["shares"]) else 0
-        cost = float(stock["buy_price"]) if not pd.isna(stock["buy_price"]) else 0.0
-        cost_basis = float(stock["cost_basis"]) if not pd.isna(stock["cost_basis"]) else cost * shares
-        stop = float(stock["stop_loss"]) if not pd.isna(stock["stop_loss"]) else 0.0
+        cost = float(stock["buy_price"]) if not pd.isna(
+            stock["buy_price"]) else 0.0
+        cost_basis = float(stock["cost_basis"]) if not pd.isna(
+            stock["cost_basis"]) else cost * shares
+        stop = float(stock["stop_loss"]) if not pd.isna(
+            stock["stop_loss"]) else 0.0
 
-        fetch = download_price_data(ticker, start=s, end=e, auto_adjust=False, progress=False)
+        fetch = download_price_data(
+            ticker, start=s, end=e, auto_adjust=False, progress=False)
         data = fetch.df
 
         if data.empty:
@@ -569,7 +618,8 @@ Would you like to log a manual trade? Enter 'b' for buy, 's' for sell, or press 
             pnl = round((exec_price - cost) * shares, 2)
             action = "SELL - Stop Loss Triggered"
             cash += value
-            portfolio_df = log_sell(ticker, shares, exec_price, cost, pnl, portfolio_df)
+            portfolio_df = log_sell(
+                ticker, shares, exec_price, cost, pnl, portfolio_df)
             row = {
                 "Date": today_iso, "Ticker": ticker, "Shares": shares,
                 "Buy Price": cost, "Cost Basis": cost_basis, "Stop Loss": stop,
@@ -612,7 +662,6 @@ Would you like to log a manual trade? Enter 'b' for buy, 's' for sell, or press 
     return portfolio_df, cash
 
 
-
 # ------------------------------
 # Trade logging
 # ------------------------------
@@ -649,6 +698,7 @@ def log_sell(
     df.to_csv(TRADE_LOG_CSV, index=False)
     return portfolio
 
+
 def log_manual_buy(
     buy_price: float,
     shares: float,
@@ -671,14 +721,17 @@ def log_manual_buy(
 
     if not isinstance(chatgpt_portfolio, pd.DataFrame) or chatgpt_portfolio.empty:
         chatgpt_portfolio = pd.DataFrame(
-            columns=["ticker", "shares", "stop_loss", "buy_price", "cost_basis"]
+            columns=["ticker", "shares", "stop_loss",
+                     "buy_price", "cost_basis"]
         )
 
     s, e = trading_day_window()
-    fetch = download_price_data(ticker, start=s, end=e, auto_adjust=False, progress=False)
+    fetch = download_price_data(
+        ticker, start=s, end=e, auto_adjust=False, progress=False)
     data = fetch.df
     if data.empty:
-        print(f"Manual buy for {ticker} failed: no market data available (source={fetch.source}).")
+        print(
+            f"Manual buy for {ticker} failed: no market data available (source={fetch.source}).")
         return cash, chatgpt_portfolio
 
     o = float(data.get("Open", [np.nan])[-1])
@@ -692,12 +745,14 @@ def log_manual_buy(
     elif l <= buy_price:
         exec_price = buy_price
     else:
-        print(f"Buy limit ${buy_price:.2f} for {ticker} not reached today (range {l:.2f}-{h:.2f}). Order not filled.")
+        print(
+            f"Buy limit ${buy_price:.2f} for {ticker} not reached today (range {l:.2f}-{h:.2f}). Order not filled.")
         return cash, chatgpt_portfolio
 
     cost_amt = exec_price * shares
     if cost_amt > cash:
-        print(f"Manual buy for {ticker} failed: cost {cost_amt:.2f} exceeds cash balance {cash:.2f}.")
+        print(
+            f"Manual buy for {ticker} failed: cost {cost_amt:.2f} exceeds cash balance {cash:.2f}.")
         return cash, chatgpt_portfolio
 
     log = {
@@ -719,7 +774,8 @@ def log_manual_buy(
         df = pd.DataFrame([log])
     df.to_csv(TRADE_LOG_CSV, index=False)
 
-    rows = chatgpt_portfolio.loc[chatgpt_portfolio["ticker"].str.upper() == ticker.upper()]
+    rows = chatgpt_portfolio.loc[chatgpt_portfolio["ticker"].str.upper(
+    ) == ticker.upper()]
     if rows.empty:
         if chatgpt_portfolio.empty:
             chatgpt_portfolio = pd.DataFrame([{
@@ -748,12 +804,15 @@ def log_manual_buy(
         new_cost = cur_cost + float(cost_amt)
         chatgpt_portfolio.at[idx, "shares"] = new_shares
         chatgpt_portfolio.at[idx, "cost_basis"] = new_cost
-        chatgpt_portfolio.at[idx, "buy_price"] = new_cost / new_shares if new_shares else 0.0
+        chatgpt_portfolio.at[idx, "buy_price"] = new_cost / \
+            new_shares if new_shares else 0.0
         chatgpt_portfolio.at[idx, "stop_loss"] = float(stoploss)
 
     cash -= cost_amt
-    print(f"Manual BUY LIMIT for {ticker} filled at ${exec_price:.2f} ({fetch.source}).")
+    print(
+        f"Manual BUY LIMIT for {ticker} filled at ${exec_price:.2f} ({fetch.source}).")
     return cash, chatgpt_portfolio
+
 
 def log_manual_sell(
     sell_price: float,
@@ -783,14 +842,17 @@ If this is a mistake, enter 1. """
     ticker_row = chatgpt_portfolio[chatgpt_portfolio["ticker"] == ticker]
     total_shares = int(ticker_row["shares"].item())
     if shares_sold > total_shares:
-        print(f"Manual sell for {ticker} failed: trying to sell {shares_sold} shares but only own {total_shares}.")
+        print(
+            f"Manual sell for {ticker} failed: trying to sell {shares_sold} shares but only own {total_shares}.")
         return cash, chatgpt_portfolio
 
     s, e = trading_day_window()
-    fetch = download_price_data(ticker, start=s, end=e, auto_adjust=False, progress=False)
+    fetch = download_price_data(
+        ticker, start=s, end=e, auto_adjust=False, progress=False)
     data = fetch.df
     if data.empty:
-        print(f"Manual sell for {ticker} failed: no market data available (source={fetch.source}).")
+        print(
+            f"Manual sell for {ticker} failed: no market data available (source={fetch.source}).")
         return cash, chatgpt_portfolio
 
     o = float(data["Open"].iloc[-1]) if "Open" in data else np.nan
@@ -804,7 +866,8 @@ If this is a mistake, enter 1. """
     elif h >= sell_price:
         exec_price = sell_price
     else:
-        print(f"Sell limit ${sell_price:.2f} for {ticker} not reached today (range {l:.2f}-{h:.2f}). Order not filled.")
+        print(
+            f"Sell limit ${sell_price:.2f} for {ticker} not reached today (range {l:.2f}-{h:.2f}). Order not filled.")
         return cash, chatgpt_portfolio
 
     buy_price = float(ticker_row["buy_price"].item())
@@ -828,20 +891,20 @@ If this is a mistake, enter 1. """
         df = pd.DataFrame([log])
     df.to_csv(TRADE_LOG_CSV, index=False)
 
-
     if total_shares == shares_sold:
         chatgpt_portfolio = chatgpt_portfolio[chatgpt_portfolio["ticker"] != ticker]
     else:
         row_index = ticker_row.index[0]
         chatgpt_portfolio.at[row_index, "shares"] = total_shares - shares_sold
         chatgpt_portfolio.at[row_index, "cost_basis"] = (
-            chatgpt_portfolio.at[row_index, "shares"] * chatgpt_portfolio.at[row_index, "buy_price"]
+            chatgpt_portfolio.at[row_index, "shares"] *
+            chatgpt_portfolio.at[row_index, "buy_price"]
         )
 
     cash += shares_sold * exec_price
-    print(f"Manual SELL LIMIT for {ticker} filled at ${exec_price:.2f} ({fetch.source}).")
+    print(
+        f"Manual SELL LIMIT for {ticker} filled at ${exec_price:.2f} ({fetch.source}).")
     return cash, chatgpt_portfolio
-
 
 
 # ------------------------------
@@ -850,22 +913,28 @@ If this is a mistake, enter 1. """
 
 def daily_results(chatgpt_portfolio: pd.DataFrame, cash: float) -> None:
     """Print daily price updates and performance metrics (incl. CAPM)."""
-    portfolio_dict: list[dict[Any, Any]] = chatgpt_portfolio.to_dict(orient="records")
+    portfolio_dict: list[dict[Any, Any]
+                         ] = chatgpt_portfolio.to_dict(orient="records")
     today = check_weekend()
+
+    f = Reporter()
+    f.set_output_file(today)
 
     rows: list[list[str]] = []
     header = ["Ticker", "Close", "% Chg", "Volume"]
 
     end_d = last_trading_date()                           # Fri on weekends
-    start_d = (end_d - pd.Timedelta(days=4)).normalize()  # go back enough to capture 2 sessions even around holidays
-    
+    # go back enough to capture 2 sessions even around holidays
+    start_d = (end_d - pd.Timedelta(days=4)).normalize()
+
     benchmarks = load_benchmarks()  # reads tickers.json or returns defaults
     benchmark_entries = [{"ticker": t} for t in benchmarks]
 
     for stock in portfolio_dict + benchmark_entries:
         ticker = str(stock["ticker"]).upper()
         try:
-            fetch = download_price_data(ticker, start=start_d, end=(end_d + pd.Timedelta(days=1)), progress=False)
+            fetch = download_price_data(ticker, start=start_d, end=(
+                end_d + pd.Timedelta(days=1)), progress=False)
             data = fetch.df
             if data.empty or len(data) < 2:
                 rows.append([ticker, "—", "—", "—"])
@@ -876,9 +945,11 @@ def daily_results(chatgpt_portfolio: pd.DataFrame, cash: float) -> None:
             volume = float(data["Volume"].iloc[-1])
 
             percent_change = ((price - last_price) / last_price) * 100
-            rows.append([ticker, f"{price:,.2f}", f"{percent_change:+.2f}%", f"{int(volume):,}"])
+            rows.append(
+                [ticker, f"{price:,.2f}", f"{percent_change:+.2f}%", f"{int(volume):,}"])
         except Exception as e:
-            raise Exception(f"Download for {ticker} failed. {e} Try checking internet connection.")
+            raise Exception(
+                f"Download for {ticker} failed. {e} Try checking internet connection.")
 
     # Read portfolio history
     chatgpt_df = pd.read_csv(PORTFOLIO_CSV)
@@ -886,25 +957,28 @@ def daily_results(chatgpt_portfolio: pd.DataFrame, cash: float) -> None:
     # Use only TOTAL rows, sorted by date
     totals = chatgpt_df[chatgpt_df["Ticker"] == "TOTAL"].copy()
     if totals.empty:
-        print("\n" + "=" * 64)
-        print(f"Daily Results — {today}")
-        print("=" * 64)
-        print("\n[ Price & Volume ]")
+        f.print("\n" + "=" * 64)
+        f.print(f"Daily Results — {today}")
+        f.print("=" * 64)
+        f.print("\n[ Price & Volume ]")
         colw = [10, 12, 9, 15]
-        print(f"{header[0]:<{colw[0]}} {header[1]:>{colw[1]}} {header[2]:>{colw[2]}} {header[3]:>{colw[3]}}")
-        print("-" * sum(colw) + "-" * 3)
+        f.print(
+            f"{header[0]:<{colw[0]}} {header[1]:>{colw[1]}} {header[2]:>{colw[2]}} {header[3]:>{colw[3]}}")
+        f.print("-" * sum(colw) + "-" * 3)
         for r in rows:
-            print(f"{str(r[0]):<{colw[0]}} {str(r[1]):>{colw[1]}} {str(r[2]):>{colw[2]}} {str(r[3]):>{colw[3]}}")
-        print("\n[ Portfolio Snapshot ]")
-        print(chatgpt_portfolio)
-        print(f"Cash balance: ${cash:,.2f}")
+            f.print(
+                f"{str(r[0]):<{colw[0]}} {str(r[1]):>{colw[1]}} {str(r[2]):>{colw[2]}} {str(r[3]):>{colw[3]}}")
+        f.print("\n[ Portfolio Snapshot ]")
+        f.print(chatgpt_portfolio)
+        f.print(f"Cash balance: ${cash:,.2f}")
         return
 
     totals["Date"] = pd.to_datetime(totals["Date"])  # tolerate ISO strings
     totals = totals.sort_values("Date")
 
     final_equity = float(totals.iloc[-1]["Total Equity"])
-    equity_series = totals.set_index("Date")["Total Equity"].astype(float).sort_index()
+    equity_series = totals.set_index(
+        "Date")["Total Equity"].astype(float).sort_index()
 
     # --- Max Drawdown ---
     running_max = equity_series.cummax()
@@ -916,26 +990,29 @@ def daily_results(chatgpt_portfolio: pd.DataFrame, cash: float) -> None:
     r = equity_series.pct_change().dropna()
     n_days = len(r)
     if n_days < 2:
-        print("\n" + "=" * 64)
-        print(f"Daily Results — {today}")
-        print("=" * 64)
-        print("\n[ Price & Volume ]")
+        f.print("\n" + "=" * 64)
+        f.print(f"Daily Results — {today}")
+        f.print("=" * 64)
+        f.print("\n[ Price & Volume ]")
         colw = [10, 12, 9, 15]
-        print(f"{header[0]:<{colw[0]}} {header[1]:>{colw[1]}} {header[2]:>{colw[2]}} {header[3]:>{colw[3]}}")
-        print("-" * sum(colw) + "-" * 3)
+        f.print(
+            f"{header[0]:<{colw[0]}} {header[1]:>{colw[1]}} {header[2]:>{colw[2]}} {header[3]:>{colw[3]}}")
+        f.print("-" * sum(colw) + "-" * 3)
         for rrow in rows:
-            print(f"{str(rrow[0]):<{colw[0]}} {str(rrow[1]):>{colw[1]}} {str(rrow[2]):>{colw[2]}} {str(rrow[3]):>{colw[3]}}")
-        print("\n[ Portfolio Snapshot ]")
-        print(chatgpt_portfolio)
-        print(f"Cash balance: ${cash:,.2f}")
-        print(f"Latest ChatGPT Equity: ${final_equity:,.2f}")
+            f.print(
+                f"{str(rrow[0]):<{colw[0]}} {str(rrow[1]):>{colw[1]}} {str(rrow[2]):>{colw[2]}} {str(rrow[3]):>{colw[3]}}")
+        f.print("\n[ Portfolio Snapshot ]")
+        f.print(chatgpt_portfolio)
+        f.print(f"Cash balance: ${cash:,.2f}")
+        f.print(f"Latest ChatGPT Equity: ${final_equity:,.2f}")
         if hasattr(mdd_date, "date") and not isinstance(mdd_date, (str, int)):
             mdd_date_str = mdd_date.date()
         elif hasattr(mdd_date, "strftime") and not isinstance(mdd_date, (str, int)):
             mdd_date_str = mdd_date.strftime("%Y-%m-%d")
         else:
             mdd_date_str = str(mdd_date)
-        print(f"Maximum Drawdown: {max_drawdown:.2%} (on {mdd_date_str})")
+        f.print(f"Maximum Drawdown: {max_drawdown:.2%} (on {mdd_date_str})")
+        f.save()
         return
 
     # Risk-free config
@@ -949,7 +1026,8 @@ def daily_results(chatgpt_portfolio: pd.DataFrame, cash: float) -> None:
 
     # Downside deviation (MAR = rf_daily)
     downside = (r - rf_daily).clip(upper=0)
-    downside_std = float((downside.pow(2).mean()) ** 0.5) if not downside.empty else np.nan
+    downside_std = float((downside.pow(2).mean()) **
+                         0.5) if not downside.empty else np.nan
 
     # Total return over the window
     r_numeric = pd.to_numeric(r, errors="coerce")
@@ -959,21 +1037,27 @@ def daily_results(chatgpt_portfolio: pd.DataFrame, cash: float) -> None:
     # Only use numeric values for the calculation
     if len(r_numeric) > 0:
         arr = np.asarray(r_numeric.values, dtype=float)
-        period_return = float(np.prod(1 + arr) - 1) if arr.size > 0 else float('nan')
+        period_return = float(
+            np.prod(1 + arr) - 1) if arr.size > 0 else float('nan')
     else:
         period_return = float('nan')
 
     # Sharpe / Sortino
-    sharpe_period = (period_return - rf_period) / (std_daily * np.sqrt(n_days)) if std_daily > 0 else np.nan
-    sharpe_annual = ((mean_daily - rf_daily) / std_daily) * np.sqrt(252) if std_daily > 0 else np.nan
-    sortino_period = (period_return - rf_period) / (downside_std * np.sqrt(n_days)) if downside_std and downside_std > 0 else np.nan
-    sortino_annual = ((mean_daily - rf_daily) / downside_std) * np.sqrt(252) if downside_std and downside_std > 0 else np.nan
+    sharpe_period = (period_return - rf_period) / \
+        (std_daily * np.sqrt(n_days)) if std_daily > 0 else np.nan
+    sharpe_annual = ((mean_daily - rf_daily) / std_daily) * \
+        np.sqrt(252) if std_daily > 0 else np.nan
+    sortino_period = (period_return - rf_period) / (downside_std *
+                                                    np.sqrt(n_days)) if downside_std and downside_std > 0 else np.nan
+    sortino_annual = ((mean_daily - rf_daily) / downside_std) * \
+        np.sqrt(252) if downside_std and downside_std > 0 else np.nan
 
     # -------- CAPM: Beta & Alpha (vs ^GSPC) --------
     start_date = equity_series.index.min() - pd.Timedelta(days=1)
     end_date = equity_series.index.max() + pd.Timedelta(days=1)
 
-    spx_fetch = download_price_data("^GSPC", start=start_date, end=end_date, progress=False)
+    spx_fetch = download_price_data(
+        "^GSPC", start=start_date, end=end_date, progress=False)
     spx = spx_fetch.df
 
     beta = np.nan
@@ -988,8 +1072,10 @@ def daily_results(chatgpt_portfolio: pd.DataFrame, cash: float) -> None:
         # Align portfolio & market returns
         common_idx = r.index.intersection(list(mkt_ret.index))
         if len(common_idx) >= 2:
-            rp = (r.reindex(common_idx).astype(float) - rf_daily)   # portfolio excess
-            rm = (mkt_ret.reindex(common_idx).astype(float) - rf_daily)  # market excess
+            rp = (r.reindex(common_idx).astype(
+                float) - rf_daily)   # portfolio excess
+            rm = (mkt_ret.reindex(common_idx).astype(
+                float) - rf_daily)  # market excess
 
             x = np.asarray(rm.values, dtype=float).ravel()
             y = np.asarray(rp.values, dtype=float).ravel()
@@ -1020,62 +1106,74 @@ def daily_results(chatgpt_portfolio: pd.DataFrame, cash: float) -> None:
             starting_equity = float(input("what was your starting equity? "))
         except Exception:
             print("Invalid input for starting equity. Defaulting to NaN.")
-        spx_value = (starting_equity / initial_price) * price_now if not np.isnan(starting_equity) else np.nan
+        spx_value = (starting_equity / initial_price) * \
+            price_now if not np.isnan(starting_equity) else np.nan
 
     # -------- Pretty Printing --------
-    print("\n" + "=" * 64)
-    print(f"Daily Results — {today}")
-    print("=" * 64)
+    f.print("\n" + "=" * 64)
+    f.print(f"Daily Results — {today}")
+    f.print("=" * 64)
 
     # Price & Volume table
-    print("\n[ Price & Volume ]")
+    f.print("\n[ Price & Volume ]")
     colw = [10, 12, 9, 15]
-    print(f"{header[0]:<{colw[0]}} {header[1]:>{colw[1]}} {header[2]:>{colw[2]}} {header[3]:>{colw[3]}}")
-    print("-" * sum(colw) + "-" * 3)
+    f.print(
+        f"{header[0]:<{colw[0]}} {header[1]:>{colw[1]}} {header[2]:>{colw[2]}} {header[3]:>{colw[3]}}")
+    f.print("-" * sum(colw) + "-" * 3)
     for rrow in rows:
-        print(f"{str(rrow[0]):<{colw[0]}} {str(rrow[1]):>{colw[1]}} {str(rrow[2]):>{colw[2]}} {str(rrow[3]):>{colw[3]}}")
+        f.print(
+            f"{str(rrow[0]):<{colw[0]}} {str(rrow[1]):>{colw[1]}} {str(rrow[2]):>{colw[2]}} {str(rrow[3]):>{colw[3]}}")
 
     # Performance metrics
     def fmt_or_na(x: float | int | None, fmt: str) -> str:
         return (fmt.format(x) if not (x is None or (isinstance(x, float) and np.isnan(x))) else "N/A")
 
-    print("\n[ Risk & Return ]")
+    f.print("\n[ Risk & Return ]")
     if hasattr(mdd_date, "date") and not isinstance(mdd_date, (str, int)):
         mdd_date_str = mdd_date.date()
     elif hasattr(mdd_date, "strftime") and not isinstance(mdd_date, (str, int)):
         mdd_date_str = mdd_date.strftime("%Y-%m-%d")
     else:
         mdd_date_str = str(mdd_date)
-    print(f"{'Max Drawdown:':32} {fmt_or_na(max_drawdown, '{:.2%}'):>15}   on {mdd_date_str}")
-    print(f"{'Sharpe Ratio (period):':32} {fmt_or_na(sharpe_period, '{:.4f}'):>15}")
-    print(f"{'Sharpe Ratio (annualized):':32} {fmt_or_na(sharpe_annual, '{:.4f}'):>15}")
-    print(f"{'Sortino Ratio (period):':32} {fmt_or_na(sortino_period, '{:.4f}'):>15}")
-    print(f"{'Sortino Ratio (annualized):':32} {fmt_or_na(sortino_annual, '{:.4f}'):>15}")
+    f.print(
+        f"{'Max Drawdown:':32} {fmt_or_na(max_drawdown, '{:.2%}'):>15}   on {mdd_date_str}")
+    f.print(
+        f"{'Sharpe Ratio (period):':32} {fmt_or_na(sharpe_period, '{:.4f}'):>15}")
+    f.print(
+        f"{'Sharpe Ratio (annualized):':32} {fmt_or_na(sharpe_annual, '{:.4f}'):>15}")
+    f.print(
+        f"{'Sortino Ratio (period):':32} {fmt_or_na(sortino_period, '{:.4f}'):>15}")
+    f.print(
+        f"{'Sortino Ratio (annualized):':32} {fmt_or_na(sortino_annual, '{:.4f}'):>15}")
 
-    print("\n[ CAPM vs Benchmarks ]")
+    f.print("\n[ CAPM vs Benchmarks ]")
     if not np.isnan(beta):
-        print(f"{'Beta (daily) vs ^GSPC:':32} {beta:>15.4f}")
-        print(f"{'Alpha (annualized) vs ^GSPC:':32} {alpha_annual:>15.2%}")
-        print(f"{'R² (fit quality):':32} {r2:>15.3f}   {'Obs:':>6} {n_obs}")
+        f.print(f"{'Beta (daily) vs ^GSPC:':32} {beta:>15.4f}")
+        f.print(
+            f"{'Alpha (annualized) vs ^GSPC:':32} {alpha_annual:>15.2%}")
+        f.print(
+            f"{'R² (fit quality):':32} {r2:>15.3f}   {'Obs:':>6} {n_obs}")
         if n_obs < 60 or (not np.isnan(r2) and r2 < 0.20):
-            print("  Note: Short sample and/or low R² — alpha/beta may be unstable.")
+            f.print(
+                "  Note: Short sample and/or low R² — alpha/beta may be unstable.")
     else:
-        print("Beta/Alpha: insufficient overlapping data.")
+        f.print("Beta/Alpha: insufficient overlapping data.")
 
-    print("\n[ Snapshot ]")
-    print(f"{'Latest ChatGPT Equity:':32} ${final_equity:>14,.2f}")
+    f.print("\n[ Snapshot ]")
+    f.print(f"{'Latest ChatGPT Equity:':32} ${final_equity:>14,.2f}")
     if not np.isnan(spx_value):
         try:
-            print(f"{f'${starting_equity} in S&P 500 (same window):':32} ${spx_value:>14,.2f}")
+            f.print(f"{f'${starting_equity} in S&P 500 (same window):':32} ${
+                spx_value:>14,.2f}")
         except Exception:
             pass
-    print(f"{'Cash Balance:':32} ${cash:>14,.2f}")
+    f.print(f"{'Cash Balance:':32} ${cash:>14,.2f}")
 
-    print("\n[ Holdings ]")
-    print(chatgpt_portfolio)
+    f.print("\n[ Holdings ]")
+    f.print(chatgpt_portfolio)
 
-    print("\n[ Your Instructions ]")
-    print(
+    f.print("\n[ Your Instructions ]")
+    f.print(
         "Use this info to make decisions regarding your portfolio. You have complete control over every decision. Make any changes you believe are beneficial—no approval required.\n"
         "Deep research is not permitted. Act at your discretion to achieve the best outcome.\n"
         "If you do not make a clear indication to change positions IMMEDIATELY after this message, the portfolio remains unchanged for tomorrow.\n"
@@ -1083,6 +1181,8 @@ def daily_results(chatgpt_portfolio: pd.DataFrame, cash: float) -> None:
         "\n"
         "*Paste everything above into ChatGPT*"
     )
+
+    f.save()
 
 
 # ------------------------------
@@ -1095,10 +1195,13 @@ def load_latest_portfolio_state(
     """Load the most recent portfolio snapshot and cash balance."""
     df = pd.read_csv(file)
     if df.empty:
-        portfolio = pd.DataFrame(columns=["ticker", "shares", "stop_loss", "buy_price", "cost_basis"])
-        print("Portfolio CSV is empty. Returning set amount of cash for creating portfolio.")
+        portfolio = pd.DataFrame(
+            columns=["ticker", "shares", "stop_loss", "buy_price", "cost_basis"])
+        print(
+            "Portfolio CSV is empty. Returning set amount of cash for creating portfolio.")
         try:
-            cash = float(input("What would you like your starting cash amount to be? "))
+            cash = float(
+                input("What would you like your starting cash amount to be? "))
         except ValueError:
             raise ValueError(
                 "Cash could not be converted to float datatype. Please enter a valid number."
@@ -1135,7 +1238,8 @@ def load_latest_portfolio_state(
         },
         inplace=True,
     )
-    latest_tickers = latest_tickers.reset_index(drop=True).to_dict(orient="records")
+    latest_tickers = latest_tickers.reset_index(
+        drop=True).to_dict(orient="records")
 
     df_total = df[df["Ticker"] == "TOTAL"].copy()
     df_total["Date"] = pd.to_datetime(df_total["Date"])
@@ -1159,12 +1263,16 @@ if __name__ == "__main__":
     import argparse
 
     # Default CSV path resolution (keep your existing logic)
-    csv_path = PORTFOLIO_CSV if PORTFOLIO_CSV.exists() else (SCRIPT_DIR / "chatgpt_portfolio_update.csv")
+    csv_path = PORTFOLIO_CSV if PORTFOLIO_CSV.exists() else (
+        SCRIPT_DIR / "chatgpt_portfolio_update.csv")
 
     parser = argparse.ArgumentParser()
-    parser.add_argument("--file", default=str(csv_path), help="Path to chatgpt_portfolio_update.csv")
-    parser.add_argument("--data-dir", default=None, help="Optional data directory")
-    parser.add_argument("--asof", default=None, help="Treat this YYYY-MM-DD as 'today' (e.g., 2025-08-27)")
+    parser.add_argument("--file", default=str(csv_path),
+                        help="Path to chatgpt_portfolio_update.csv")
+    parser.add_argument("--data-dir", default=None,
+                        help="Optional data directory")
+    parser.add_argument("--asof", default=None,
+                        help="Treat this YYYY-MM-DD as 'today' (e.g., 2025-08-27)")
     args = parser.parse_args()
 
     if args.asof:
