@@ -1179,10 +1179,10 @@ def daily_results(chatgpt_portfolio: pd.DataFrame, cash: float) -> None:
         "If you do not make a clear indication to change positions IMMEDIATELY after this message, the portfolio remains unchanged for tomorrow.\n"
         "You are encouraged to use the internet to check current prices (and related up-to-date info) for potential buys.\n"
         "\n"
-        "*Paste everything above into ChatGPT*"
     )
-
     f.save()
+
+    print("*Paste everything above into ChatGPT*")
 
 
 # ------------------------------
