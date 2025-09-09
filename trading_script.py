@@ -1178,6 +1178,10 @@ def daily_results(chatgpt_portfolio: pd.DataFrame, cash: float) -> None:
         "Deep research is not permitted. Act at your discretion to achieve the best outcome.\n"
         "If you do not make a clear indication to change positions IMMEDIATELY after this message, the portfolio remains unchanged for tomorrow.\n"
         "You are encouraged to use the internet to check current prices (and related up-to-date info) for potential buys.\n"
+        "Always base your analysis on verified and real-time data from reliable sources such as Bloomberg, CNBC, Reuters, or official SEC filings.\n"
+        "Use current market news, macroeconomic indicators, and company-specific events to support your buy/sell/hold recommendations.\n"
+        "Clearly distinguish between factual information and your own interpretation or opinion.\n"
+        "Do not make unsupported assumptions—use only what can be backed by timely, credible information.\n"
         "\n"
     )
     f.save()
