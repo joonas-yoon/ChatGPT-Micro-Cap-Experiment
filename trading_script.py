@@ -437,7 +437,7 @@ def process_portfolio(
         while True:
             print(portfolio_df)
             action = input(
-                f""" You have {cash} in cash.
+                f""" You have {round(cash, 4)} in cash.
 Would you like to log a manual trade? Enter 'b' for buy, 's' for sell, or press Enter to continue: """
             ).strip().lower()
 
@@ -476,7 +476,7 @@ Would you like to log a manual trade? Enter 'b' for buy, 's' for sell, or press 
                     o = float(
                         data["Open"].iloc[-1]) if "Open" in data else float(data["Close"].iloc[-1])
                     exec_price = round(o, 2)
-                    notional = exec_price * shares
+                    notional = round(exec_price * shares, 5)
                     if notional > cash:
                         print(
                             f"MOO buy for {ticker} failed: cost {notional:.2f} exceeds cash {cash:.2f}.")
