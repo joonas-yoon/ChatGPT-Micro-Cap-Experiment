@@ -441,6 +441,10 @@ def process_portfolio(
 Would you like to log a manual trade? Enter 'b' for buy, 's' for sell, or press Enter to continue: """
             ).strip().lower()
 
+            if action != "b" and action != "s" and action != "":
+                print("Unknown action. Please enter 'b', 's', or press Enter.")
+                continue
+
             if action == "b":
                 ticker = input("Enter ticker symbol: ").strip().upper()
                 order_type = input(
